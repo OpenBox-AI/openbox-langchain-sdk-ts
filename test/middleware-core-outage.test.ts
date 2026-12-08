@@ -1,8 +1,9 @@
-// Core outages through the LangChain middleware: a timeout at the tool gate is
-// retried inside the timeoutSeconds budget, then `onApiError` decides, and a
+// Core outages through the LangChain middleware: the first attempt gets the
+// whole timeoutSeconds (a slow Core that answers in time is enforced), a fast
+// failure is retried with the budget it left, then `onApiError` decides, and a
 // fail-open is never silent (ERROR log). A non-refusal 4xx is not retried.
 
-import { GovernanceAPIError } from "@openbox-ai/openbox-sdk-ts";
+import { GovernanceAPIError, GovernanceBlockedError } from "@openbox-ai/openbox-sdk-ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { buildScriptedAgent, humanTurn, isToolStart, makeScriptedCore, middlewareCause } from "./fakes.js";
@@ -12,7 +13,29 @@ afterEach(() => {
 });
 
 describe("outages and request errors at the tool gate", () => {
-  it("a timeout is retried, then fail_open lets the tool run once and logs an ERROR", async () => {
+  it("a slow Core that answers within timeoutSeconds is enforced on the first attempt (no fail-open)", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const core = makeScriptedCore({
+      evaluate: (body) =>
+        isToolStart(body)
+          ? { delayMs: 600, body: { verdict: "block", reason: "slow but in time" } }
+          : { body: { verdict: "allow" } }
+    });
+    const { agent, openbox, toolRuns } = await buildScriptedAgent(core, {
+      onApiError: "fail_open",
+      timeoutSeconds: 1
+    });
+
+    const error = middlewareCause(await agent.invoke(humanTurn("use tool")).catch((e: unknown) => e));
+
+    expect(error).toBeInstanceOf(GovernanceBlockedError);
+    expect(core.evaluates.filter((b) => isToolStart(b))).toHaveLength(1);
+    expect(toolRuns()).toBe(0);
+    expect(errors).not.toHaveBeenCalled();
+    await openbox.close();
+  });
+
+  it("a tool gate that times out uses the whole timeout once, then fail_open runs the tool and logs an ERROR", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const core = makeScriptedCore({
@@ -20,17 +43,38 @@ describe("outages and request errors at the tool gate", () => {
     });
     const { agent, openbox, toolRuns } = await buildScriptedAgent(core, {
       onApiError: "fail_open",
-      timeoutSeconds: 1.2
+      timeoutSeconds: 0.5
     });
 
     const result = await agent.invoke(humanTurn("use tool"));
 
     expect(result.messages.at(-1)?.content).toBe("done");
-    expect(core.evaluates.filter((b) => isToolStart(b))).toHaveLength(2); // retried inside the 1.2 s budget
+    expect(core.evaluates.filter((b) => isToolStart(b))).toHaveLength(1); // no budget left to retry
     expect(toolRuns()).toBe(1);
     const logged = errors.mock.calls.flat().map(String).join("\n");
     expect(logged).toContain("action allowed without policy evaluation (fail_open)");
     expect(logged).toContain("TimeoutError");
+    await openbox.close();
+  });
+
+  it("a fast 5xx at the tool gate is retried with the budget it left; the retry is enforced", async () => {
+    let resets = 0;
+    const core = makeScriptedCore({
+      evaluate: (body) => {
+        if (isToolStart(body) && resets === 0) {
+          resets += 1;
+          return { status: 503, body: { code: 503, message: "upstream reset" } };
+        }
+        return { body: { verdict: "allow" } };
+      }
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { agent, openbox, toolRuns } = await buildScriptedAgent(core, { onApiError: "fail_closed" });
+
+    await agent.invoke(humanTurn("use tool"));
+
+    expect(core.evaluates.filter((b) => isToolStart(b))).toHaveLength(2);
+    expect(toolRuns()).toBe(1);
     await openbox.close();
   });
 
@@ -41,7 +85,7 @@ describe("outages and request errors at the tool gate", () => {
     });
     const { agent, openbox, toolRuns } = await buildScriptedAgent(core, {
       onApiError: "fail_closed",
-      timeoutSeconds: 1.2
+      timeoutSeconds: 0.5
     });
 
     const error = middlewareCause(await agent.invoke(humanTurn("use tool")).catch((e: unknown) => e));

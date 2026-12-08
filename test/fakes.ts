@@ -271,8 +271,12 @@ export function humanTurn(text: string): { messages: HumanMessage[] } {
 
 // ── Scripted Core over HTTP (real runtime, real CoreAdapter + ApprovalPoller) ─
 
-/** A scripted Core answer: a JSON body (200 unless `status`), or a fetch that never settles before its abort. */
-export type CoreAnswer = { status?: number; body?: unknown; hang?: true };
+/**
+ * A scripted Core answer: a JSON body (200 unless `status`), sent after
+ * `delayMs` if set, or a fetch that never settles (`hang`). A delayed or hung
+ * answer rejects with a TimeoutError when the request's signal aborts.
+ */
+export type CoreAnswer = { status?: number; body?: unknown; hang?: true; delayMs?: number };
 
 export interface ScriptedCore {
   fetchImpl: typeof fetch;
@@ -292,19 +296,20 @@ export function makeScriptedCore(script: {
 }): ScriptedCore {
   const core: ScriptedCore = { fetchImpl: undefined as unknown as typeof fetch, evaluates: [], approvalPolls: 0 };
   const respond = (answer: CoreAnswer, signal: AbortSignal | null | undefined): Promise<Response> => {
-    if (answer.hang) {
-      return new Promise<Response>((_resolve, reject) => {
-        const timedOut = () =>
-          reject(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
-        signal?.addEventListener("abort", timedOut, { once: true });
-      });
-    }
-    return Promise.resolve(
+    const response = (): Response =>
       new Response(JSON.stringify(answer.body ?? {}), {
         status: answer.status ?? 200,
         headers: { "content-type": "application/json" }
-      })
-    );
+      });
+    if (!answer.hang && answer.delayMs === undefined) return Promise.resolve(response());
+    return new Promise<Response>((resolve, reject) => {
+      const timer = answer.hang ? undefined : setTimeout(() => resolve(response()), answer.delayMs);
+      const timedOut = () => {
+        clearTimeout(timer);
+        reject(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+      };
+      signal?.addEventListener("abort", timedOut, { once: true });
+    });
   };
   core.fetchImpl = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
