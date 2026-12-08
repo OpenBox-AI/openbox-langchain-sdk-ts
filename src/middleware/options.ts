@@ -7,11 +7,12 @@ import type { DatabaseDriverName } from "@openbox-ai/openbox-sdk-ts/instrumentat
 import type { OpenBoxRuntime } from "@openbox-ai/openbox-sdk-ts/runtime";
 
 /**
- * Finite client-side approval wait used when neither the option nor
- * `config.hitl.maxWaitMs` sets one. Comfortably above the typical server-side
- * approval expiry (~30 min) so a server halt normally wins, but bounded so a
- * never-approved request cannot hang `invoke()` forever. Pass `null` explicitly
- * (option or config) to opt back into indefinite polling.
+ * Fallback client-side approval wait, used only when neither the option nor
+ * `config.hitl.maxWaitMs` sets a limit AND Core reported no
+ * `approval_expiration_time`. Normally the wait lasts exactly as long as the
+ * approval itself (Core's expiry, from the rule's approval timeout, which has
+ * no maximum), so a long-lived approval is never cut short. Pass `null`
+ * explicitly (option or config) to drop this fallback too.
  */
 export const DEFAULT_APPROVAL_MAX_WAIT_MS = 60 * 60 * 1000;
 
@@ -85,7 +86,13 @@ export interface OpenBoxLangChainMiddlewareOptions {
 
   // ── HITL approval polling (default from config.hitl unless set) ──
   approvalPollIntervalMs?: number;
-  /** `undefined` → finite default; explicit `null` → poll indefinitely. */
+  /**
+   * Client-side approval wait limit. `undefined` → wait until Core approves,
+   * rejects or expires the approval (falling back to
+   * `DEFAULT_APPROVAL_MAX_WAIT_MS` only when Core reports no expiry); a number →
+   * give up after that long, fail closed with `ApprovalTimeoutError` (the
+   * approval stays pending on the platform); `null` → no client limit at all.
+   */
   approvalMaxWaitMs?: number | null;
 
   // ── instrumentation ──

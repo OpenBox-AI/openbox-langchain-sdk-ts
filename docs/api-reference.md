@@ -72,8 +72,10 @@ Two entry points. The root is import-light (`@langchain/core` only); the full
     them before any request.
   - `runtime`: an injected runtime wins over every identity/config option (no
     second client, no merged credentials); `close()` closes it and its client.
-- `DEFAULT_APPROVAL_MAX_WAIT_MS` — the finite client-side approval wait applied
-  when neither option nor `config.hitl.maxWaitMs` sets one.
+- `DEFAULT_APPROVAL_MAX_WAIT_MS` — the fallback client-side approval wait, applied
+  only when neither option nor `config.hitl.maxWaitMs` sets a limit and Core
+  reported no `approval_expiration_time`. Otherwise an approval wait lasts until
+  Core approves, rejects or expires it.
 - `openBoxStateSchema` — the graph-state schema the middleware contributes;
   types `ObTurn`, `PreScreenSummary`.
 

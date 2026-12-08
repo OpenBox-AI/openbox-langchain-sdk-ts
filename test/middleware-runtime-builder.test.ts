@@ -4,25 +4,34 @@ import { FakeCore } from "@openbox-ai/openbox-sdk-ts/conformance";
 import { describe, expect, it } from "vitest";
 
 import { DEFAULT_APPROVAL_MAX_WAIT_MS } from "../src/middleware/options.js";
-import { resolveApprovalMaxWait } from "../src/middleware/runtime-builder.js";
+import { resolveApprovalWait } from "../src/middleware/runtime-builder.js";
 
-describe("resolveApprovalMaxWait (never hangs on the default path)", () => {
-  it("uses the finite default when neither option nor config sets a wait", () => {
-    expect(resolveApprovalMaxWait({}, null)).toBe(DEFAULT_APPROVAL_MAX_WAIT_MS);
+describe("resolveApprovalWait (the approval's own expiry is the default bound)", () => {
+  it("sets no client limit by default; the finite default is only the no-expiry fallback", () => {
+    expect(resolveApprovalWait({}, null)).toEqual({
+      maxWaitMs: null,
+      fallbackMaxWaitMs: DEFAULT_APPROVAL_MAX_WAIT_MS
+    });
     expect(DEFAULT_APPROVAL_MAX_WAIT_MS).toBeGreaterThan(0);
     expect(Number.isFinite(DEFAULT_APPROVAL_MAX_WAIT_MS)).toBe(true);
   });
 
-  it("honors an explicit null opt-out (poll indefinitely)", () => {
-    expect(resolveApprovalMaxWait({ approvalMaxWaitMs: null }, 5000)).toBeNull();
+  it("honors an explicit null opt-out (no client limit, no fallback)", () => {
+    expect(resolveApprovalWait({ approvalMaxWaitMs: null }, 5000)).toEqual({
+      maxWaitMs: null,
+      fallbackMaxWaitMs: null
+    });
   });
 
-  it("prefers an explicit option value", () => {
-    expect(resolveApprovalMaxWait({ approvalMaxWaitMs: 1234 }, 5000)).toBe(1234);
+  it("prefers an explicit option value as a hard client limit", () => {
+    expect(resolveApprovalWait({ approvalMaxWaitMs: 1234 }, 5000)).toEqual({
+      maxWaitMs: 1234,
+      fallbackMaxWaitMs: null
+    });
   });
 
-  it("falls back to a finite config value when set", () => {
-    expect(resolveApprovalMaxWait({}, 5000)).toBe(5000);
+  it("uses a config value as a hard client limit when set", () => {
+    expect(resolveApprovalWait({}, 5000)).toEqual({ maxWaitMs: 5000, fallbackMaxWaitMs: null });
   });
 });
 
