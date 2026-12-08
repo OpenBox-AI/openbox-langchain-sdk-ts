@@ -94,6 +94,53 @@ secrets) lives in [`examples/content-builder-agent`](examples/content-builder-ag
 npm run build && npm run example:smoke
 ```
 
+## Approvals and the errors they throw
+
+When Core answers `REQUIRE_APPROVAL`, the guarded model or tool call waits for a
+reviewer on the OpenBox platform. The wait lasts as long as the approval itself
+(the rule's approval timeout, which Core reports as `approval_expiration_time`)
+unless you set `approvalMaxWaitMs`.
+
+| Outcome | What the call does |
+| --- | --- |
+| Approved | Runs once. |
+| Rejected | Throws `ApprovalRejectedError`. The call never ran. |
+| Expired (nobody decided in time) | Throws `ApprovalExpiredError`. The call never ran. |
+| Your `approvalMaxWaitMs` ran out first | Throws `ApprovalTimeoutError`. The call never ran; the approval is still pending on the platform. |
+
+These errors come from `@openbox-ai/openbox-sdk-ts`. They extend `OpenBoxError`,
+**not** `GovernanceHaltError`: `GovernanceHaltError` means a HALT verdict only.
+
+The middleware rethrows the SDK error unchanged, but LangChain's `createAgent`
+wraps any middleware error in a `MiddlewareError` that keeps the same `name` and
+`message` and puts the SDK error on `cause`. Check the cause:
+
+```ts
+import {
+  ApprovalExpiredError,
+  ApprovalRejectedError,
+  ApprovalTimeoutError,
+  GovernanceHaltError
+} from "@openbox-ai/openbox-sdk-ts";
+
+try {
+  await agent.invoke({ messages: [/* ... */] });
+} catch (error) {
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+  if (cause instanceof ApprovalRejectedError) {
+    // A reviewer rejected the request; the tool did not run.
+  } else if (cause instanceof ApprovalExpiredError) {
+    // The approval expired before anyone decided; the tool did not run.
+  } else if (cause instanceof ApprovalTimeoutError) {
+    // This process stopped waiting; the approval is still pending on the platform.
+  } else if (cause instanceof GovernanceHaltError) {
+    // A HALT verdict, not an approval outcome.
+  } else {
+    throw error;
+  }
+}
+```
+
 ## Configuration
 
 Environment prefix `OPENBOX_LANGCHAIN_*` layered over global `OPENBOX_*`. See the
