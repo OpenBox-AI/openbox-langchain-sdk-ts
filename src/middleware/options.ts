@@ -7,12 +7,11 @@ import type { DatabaseDriverName } from "@openbox-ai/openbox-sdk-ts/instrumentat
 import type { OpenBoxRuntime } from "@openbox-ai/openbox-sdk-ts/runtime";
 
 /**
- * Fallback client-side approval wait, used only when neither the option nor
- * `config.hitl.maxWaitMs` sets a limit AND Core reported no
- * `approval_expiration_time`. Normally the wait lasts exactly as long as the
- * approval itself (Core's expiry, from the rule's approval timeout, which has
- * no maximum), so a long-lived approval is never cut short. Pass `null`
- * explicitly (option or config) to drop this fallback too.
+ * Fallback client-side approval wait, used only when `approvalMaxWaitMs` is
+ * unset AND Core reported no `approval_expiration_time`. Normally the wait
+ * lasts exactly as long as the approval itself (Core's expiry, from the rule's
+ * approval timeout, which has no maximum), so a long-lived approval is never
+ * cut short. Pass `approvalMaxWaitMs: null` to drop this fallback too.
  */
 export const DEFAULT_APPROVAL_MAX_WAIT_MS = 60 * 60 * 1000;
 
@@ -84,7 +83,7 @@ export interface OpenBoxLangChainMiddlewareOptions {
   // does not enrich tool input, so there is no tool-type map option here.
   skipToolTypes?: Iterable<string>;
 
-  // ── HITL approval polling (default from config.hitl unless set) ──
+  // ── HITL approval polling (interval defaults to the base config's 5 s) ──
   approvalPollIntervalMs?: number;
   /**
    * Client-side approval wait limit. `undefined` → wait until Core approves,

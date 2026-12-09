@@ -8,7 +8,7 @@ import { resolveApprovalWait } from "../src/middleware/runtime-builder.js";
 
 describe("resolveApprovalWait (the approval's own expiry is the default bound)", () => {
   it("sets no client limit by default; the finite default is only the no-expiry fallback", () => {
-    expect(resolveApprovalWait({}, null)).toEqual({
+    expect(resolveApprovalWait({})).toEqual({
       maxWaitMs: null,
       fallbackMaxWaitMs: DEFAULT_APPROVAL_MAX_WAIT_MS
     });
@@ -17,21 +17,17 @@ describe("resolveApprovalWait (the approval's own expiry is the default bound)",
   });
 
   it("honors an explicit null opt-out (no client limit, no fallback)", () => {
-    expect(resolveApprovalWait({ approvalMaxWaitMs: null }, 5000)).toEqual({
+    expect(resolveApprovalWait({ approvalMaxWaitMs: null })).toEqual({
       maxWaitMs: null,
       fallbackMaxWaitMs: null
     });
   });
 
   it("prefers an explicit option value as a hard client limit", () => {
-    expect(resolveApprovalWait({ approvalMaxWaitMs: 1234 }, 5000)).toEqual({
+    expect(resolveApprovalWait({ approvalMaxWaitMs: 1234 })).toEqual({
       maxWaitMs: 1234,
       fallbackMaxWaitMs: null
     });
-  });
-
-  it("uses a config value as a hard client limit when set", () => {
-    expect(resolveApprovalWait({}, 5000)).toEqual({ maxWaitMs: 5000, fallbackMaxWaitMs: null });
   });
 });
 

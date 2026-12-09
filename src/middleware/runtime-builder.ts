@@ -20,19 +20,18 @@ import { OpenBoxConfig, type ResolveOptions } from "@openbox-ai/openbox-sdk-ts/c
 import { OpenBoxRuntime } from "@openbox-ai/openbox-sdk-ts/runtime";
 
 /**
- * Resolve the approval wait limits. A caller limit (option, then config) is a
- * hard client limit. Without one the wait lasts as long as the approval
- * (Core's `approval_expiration_time`), and the finite default applies only when
- * Core reports no expiry.
+ * Resolve the approval wait limits. `approvalMaxWaitMs` is a hard client
+ * limit. Without one the wait lasts as long as the approval (Core's
+ * `approval_expiration_time`), and the finite default applies only when Core
+ * reports no expiry.
  */
-export function resolveApprovalWait(
-  options: OpenBoxLangChainMiddlewareOptions,
-  hitlMaxWaitMs: number | null
-): { maxWaitMs: number | null; fallbackMaxWaitMs: number | null } {
+export function resolveApprovalWait(options: OpenBoxLangChainMiddlewareOptions): {
+  maxWaitMs: number | null;
+  fallbackMaxWaitMs: number | null;
+} {
   if (options.approvalMaxWaitMs !== undefined) {
     return { maxWaitMs: options.approvalMaxWaitMs, fallbackMaxWaitMs: null };
   }
-  if (hitlMaxWaitMs !== null) return { maxWaitMs: hitlMaxWaitMs, fallbackMaxWaitMs: null };
   return { maxWaitMs: null, fallbackMaxWaitMs: DEFAULT_APPROVAL_MAX_WAIT_MS };
 }
 
@@ -81,7 +80,7 @@ export function buildMiddlewareRuntime(
   // Each option is named, not spread: against a base SDK without
   // `fallbackMaxWaitMs` this fails to compile instead of silently dropping the
   // no-expiry fallback (which would let such a wait run forever).
-  const wait = resolveApprovalWait(options, config.hitl.maxWaitMs);
+  const wait = resolveApprovalWait(options);
   const approvalPoller = config.hitl.enabled
     ? new ApprovalPoller(client, {
         pollIntervalMs: options.approvalPollIntervalMs ?? config.hitl.pollIntervalMs,

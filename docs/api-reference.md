@@ -52,8 +52,11 @@ Two entry points. The root is import-light (`@langchain/core` only); the full
   `timeoutSeconds`, `envPrefix` (default `OPENBOX_LANGCHAIN`), `sessionId`,
   `taskQueue` (default `langchain`), the `send*Event` flags (all default true —
   each also gates its enforcement + redaction), `skipToolTypes`,
-  `approvalPollIntervalMs`, `approvalMaxWaitMs` (`undefined` → finite default;
-  explicit `null` → poll indefinitely), `installInstrumentation` (default true),
+  `approvalPollIntervalMs` (default 5000), `approvalMaxWaitMs` (`undefined` →
+  wait until Core approves, rejects or expires the approval, with
+  `DEFAULT_APPROVAL_MAX_WAIT_MS` only when Core reports no expiry; a number → a
+  hard limit that fails closed with `ApprovalTimeoutError`; `null` → no client
+  limit and no fallback), `installInstrumentation` (default true),
   `instrumentationStrict`, `databases`, `runtime`
   (inject a pre-built one), `logger`, `fetchImpl` (injectable fetch for tests).
   - **Agent identity (v1/v2/v3)**: `identityMethod` (the base SDK's
@@ -73,9 +76,9 @@ Two entry points. The root is import-light (`@langchain/core` only); the full
   - `runtime`: an injected runtime wins over every identity/config option (no
     second client, no merged credentials); `close()` closes it and its client.
 - `DEFAULT_APPROVAL_MAX_WAIT_MS` — the fallback client-side approval wait, applied
-  only when neither option nor `config.hitl.maxWaitMs` sets a limit and Core
-  reported no `approval_expiration_time`. Otherwise an approval wait lasts until
-  Core approves, rejects or expires it.
+  only when `approvalMaxWaitMs` is unset and Core reported no
+  `approval_expiration_time`. Otherwise an approval wait lasts until Core
+  approves, rejects or expires it.
 - `openBoxStateSchema` — the graph-state schema the middleware contributes;
   types `ObTurn`, `PreScreenSummary`.
 
