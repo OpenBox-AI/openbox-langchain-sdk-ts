@@ -92,6 +92,8 @@ export interface OpenBoxLangChainMiddlewareOptions {
    * `DEFAULT_APPROVAL_MAX_WAIT_MS` only when Core reports no expiry); a number →
    * give up after that long, fail closed with `ApprovalTimeoutError` (the
    * approval stays pending on the platform); `null` → no client limit at all.
+   * Core's approval timeout has no upper bound, so only a number here puts an
+   * absolute ceiling on the wait.
    */
   approvalMaxWaitMs?: number | null;
 

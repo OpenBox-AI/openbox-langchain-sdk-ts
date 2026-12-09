@@ -99,7 +99,9 @@ npm run build && npm run example:smoke
 When Core answers `REQUIRE_APPROVAL`, the guarded model or tool call waits for a
 reviewer on the OpenBox platform. The wait lasts as long as the approval itself
 (the rule's approval timeout, which Core reports as `approval_expiration_time`)
-unless you set `approvalMaxWaitMs`.
+unless you set `approvalMaxWaitMs`. Core's approval timeout has no upper bound and
+a poll may move it later, so without `approvalMaxWaitMs` there is no absolute
+ceiling on the wait.
 
 | Outcome | What the call does |
 | --- | --- |
