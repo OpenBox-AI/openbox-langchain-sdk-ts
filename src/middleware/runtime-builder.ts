@@ -78,10 +78,15 @@ export function buildMiddlewareRuntime(
   );
 
   // Gate on config.hitl.enabled directly (defaults true, never nullish).
+  // Each option is named, not spread: against a base SDK without
+  // `fallbackMaxWaitMs` this fails to compile instead of silently dropping the
+  // no-expiry fallback (which would let such a wait run forever).
+  const wait = resolveApprovalWait(options, config.hitl.maxWaitMs);
   const approvalPoller = config.hitl.enabled
     ? new ApprovalPoller(client, {
         pollIntervalMs: options.approvalPollIntervalMs ?? config.hitl.pollIntervalMs,
-        ...resolveApprovalWait(options, config.hitl.maxWaitMs)
+        maxWaitMs: wait.maxWaitMs,
+        fallbackMaxWaitMs: wait.fallbackMaxWaitMs
       })
     : null;
 

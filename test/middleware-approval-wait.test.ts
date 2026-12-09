@@ -112,6 +112,34 @@ describe("approval wait through the LangChain middleware", () => {
     await openbox.close();
   });
 
+  it("Core reports no expiry -> the finite fallback fails closed after DEFAULT_APPROVAL_MAX_WAIT_MS, the tool runs 0 times", async () => {
+    // Only the clocks are fake: each poll moves them 10 min. A base SDK that
+    // ignores the fallback would poll on; after 12 polls (2 h) Core stops
+    // answering, so that wait ends on the poll-failure ceiling instead
+    // (maxWaitMs null) and this test fails rather than hangs.
+    vi.useFakeTimers({ toFake: ["Date", "performance"] });
+    const t0 = performance.now();
+    const core = makeScriptedCore({
+      evaluate: (body) =>
+        isToolStart(body) ? { body: { verdict: "require_approval", reason: "needs a reviewer" } } : { body: { verdict: "allow" } },
+      approval: (poll) => {
+        if (poll > 12) return { status: 503 };
+        vi.advanceTimersByTime(10 * MINUTE);
+        return { body: { action: "require-approval" } };
+      }
+    });
+    const { agent, openbox, toolRuns } = await buildScriptedAgent(core);
+
+    const error = middlewareCause(await agent.invoke(humanTurn("hello")).catch((e: unknown) => e));
+
+    expect(error).toBeInstanceOf(ApprovalTimeoutError);
+    expect((error as ApprovalTimeoutError).maxWaitMs).toBe(DEFAULT_APPROVAL_MAX_WAIT_MS);
+    expect(performance.now() - t0).toBeGreaterThanOrEqual(DEFAULT_APPROVAL_MAX_WAIT_MS);
+    expect(core.approvalPolls).toBe(6);
+    expect(toolRuns()).toBe(0);
+    await openbox.close();
+  });
+
   it("the caller's own limit is reached -> fails closed with ApprovalTimeoutError, the tool runs 0 times", async () => {
     const expiry = at(Date.now() + 30 * MINUTE);
     const core = approvalCore(() => expiry, () => pending(expiry));
