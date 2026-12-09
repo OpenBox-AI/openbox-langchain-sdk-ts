@@ -84,15 +84,18 @@ export interface OpenBoxLangChainMiddlewareOptions {
   skipToolTypes?: Iterable<string>;
 
   // ── HITL approval polling (interval defaults to the base config's 5 s) ──
+  /** Milliseconds between approval polls; a positive finite number. */
   approvalPollIntervalMs?: number;
   /**
    * Client-side approval wait limit. `undefined` → wait until Core approves,
    * rejects or expires the approval (falling back to
-   * `DEFAULT_APPROVAL_MAX_WAIT_MS` only when Core reports no expiry); a number →
-   * give up after that long, fail closed with `ApprovalTimeoutError` (the
-   * approval stays pending on the platform); `null` → no client limit at all.
-   * Core's approval timeout has no upper bound, so only a number here puts an
-   * absolute ceiling on the wait.
+   * `DEFAULT_APPROVAL_MAX_WAIT_MS` only when Core reports no expiry); a positive
+   * finite number → give up after that long, fail closed with
+   * `ApprovalTimeoutError` (the approval stays pending on the platform); `null`
+   * → no client limit at all. Core's approval timeout has no upper bound, so
+   * only a number here puts an absolute ceiling on the wait. Any other value
+   * throws `OpenBoxConfigError` when the middleware is created. Aborting
+   * `invoke()` also ends the wait (the call does not run).
    */
   approvalMaxWaitMs?: number | null;
 
