@@ -78,7 +78,7 @@ describe("outages and request errors at the tool gate", () => {
     await openbox.close();
   });
 
-  it("the same timeout under fail_closed blocks: the tool runs 0 times", async () => {
+  it("the same timeout under fail_closed uses the whole timeout once, then blocks: the tool runs 0 times", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const core = makeScriptedCore({
       evaluate: (body) => (isToolStart(body) ? { hang: true } : { body: { verdict: "allow" } })
@@ -88,9 +88,14 @@ describe("outages and request errors at the tool gate", () => {
       timeoutSeconds: 0.5
     });
 
+    const started = performance.now();
     const error = middlewareCause(await agent.invoke(humanTurn("use tool")).catch((e: unknown) => e));
 
     expect(error).toBeInstanceOf(GovernanceAPIError);
+    // The reason names the timeout, so a wrapper can tell it from other outages.
+    expect((error as Error).message).toMatch(/^Governance API unreachable: TimeoutError/);
+    expect(performance.now() - started).toBeGreaterThanOrEqual(450);
+    expect(core.evaluates.filter((b) => isToolStart(b))).toHaveLength(1);
     expect(toolRuns()).toBe(0);
     await openbox.close();
   });

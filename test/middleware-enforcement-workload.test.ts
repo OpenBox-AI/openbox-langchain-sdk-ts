@@ -10,6 +10,11 @@
  * - credentials never enter LangChain state.
  */
 import type { Serialized } from "@langchain/core/load/serializable";
+import {
+  GovernanceBlockedError,
+  OpenBoxWorkloadAuthError,
+  isCoreRefusal
+} from "@openbox-ai/openbox-sdk-ts";
 import { createAgent, tool } from "langchain";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -21,11 +26,12 @@ import {
   type OpenBoxLangChainMiddlewareBundle,
   type OpenBoxLangChainMiddlewareOptions
 } from "../src/middleware/index.js";
-import { FakeChatModel, aiFinal, aiToolCall, humanTurn, makeEchoTool } from "./fakes.js";
+import { FakeChatModel, aiFinal, aiToolCall, humanTurn, makeEchoTool, middlewareCause } from "./fakes.js";
 import {
   WORKLOAD_API_KEY,
   WORKLOAD_API_URL,
   WorkloadCoreFake,
+  delayed,
   generateWorkloadPem,
   json,
   type WorkloadCall
@@ -215,14 +221,32 @@ describe("authentication and preparation failures stop protected execution", () 
     expect(core.evaluateCalls).toHaveLength(0);
   });
 
-  it("a runtime 401 at the tool gate executes the tool zero times and is not replayed", async () => {
+  it("a runtime 401 at the tool gate keeps the workload auth error class, carries Core's refusal fields, runs the tool zero times and is not replayed", async () => {
     const core = new WorkloadCoreFake();
-    core.evaluate = (call) => (isToolStart(call.body) ? json(401, { code: 401 }) : json(200, { verdict: "allow" }));
+    core.evaluate = (call) =>
+      isToolStart(call.body)
+        ? json(401, { code: 401, message: "workload token rejected", refusal_reason: "WORKLOAD_TOKEN_REJECTED" })
+        : json(200, { verdict: "allow" });
     const model = new FakeChatModel({ script: [aiToolCall("echo", { text: "x" }), aiFinal("done")] });
     let toolRuns = 0;
-    const { agent } = await governedAgent(core, model, [makeEchoTool(() => (toolRuns += 1))]);
+    // fail_open: a deliberate refusal blocks whatever onApiError says.
+    const { agent } = await governedAgent(core, model, [makeEchoTool(() => (toolRuns += 1))], {
+      onApiError: "fail_open"
+    });
 
-    await expect(agent.invoke(humanTurn("use tool"))).rejects.toThrow(/workload-authenticated evaluate/);
+    const error = middlewareCause(await agent.invoke(humanTurn("use tool")).catch((e: unknown) => e));
+
+    // The 2.x class a 401 always threw, not GovernanceRefusalError...
+    expect(error).toBeInstanceOf(OpenBoxWorkloadAuthError);
+    expect((error as Error).message).toMatch(/workload-authenticated evaluate/);
+    // ...with Core's refusal fields attached.
+    expect(isCoreRefusal(error)).toBe(true);
+    expect(error).toMatchObject({
+      httpStatus: 401,
+      refusalReason: "WORKLOAD_TOKEN_REJECTED",
+      coreMessage: "workload token rejected",
+      upgradeUrl: null
+    });
     expect(toolRuns).toBe(0);
     expect(core.evaluateCalls.filter((c) => isToolStart(c.body))).toHaveLength(1);
     expect(core.legacyCalls).toHaveLength(0);
@@ -329,5 +353,42 @@ describe("one shared client across every surface", () => {
     expect(serialized).not.toContain("lc-access-token");
     expect(serialized).not.toContain(WORKLOAD_API_KEY);
     expect(serialized).not.toContain("contractVersion");
+  });
+});
+
+describe("identity setup does not shorten the first evaluate attempt", () => {
+  it("a slow token re-acquisition plus a slow Core answer, together over timeoutSeconds, is still enforced", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const core = new WorkloadCoreFake();
+    const mint = core.token;
+    // The user-prompt gate answers BLOCK after 600 ms, inside timeoutSeconds = 1.
+    core.evaluate = (call) =>
+      call.body.event_type === "SignalReceived"
+        ? delayed(600, json(200, { verdict: "block", reason: "slow but in time" }), call.signal)
+        : json(200, { verdict: "allow" });
+    const model = new FakeChatModel({ script: [aiFinal("done")] });
+    // No WorkflowStarted telemetry, so the user-prompt gate is the first governed call.
+    const { openbox, agent } = await governedAgent(core, model, [], {
+      onApiError: "fail_open",
+      timeoutSeconds: 1,
+      sendChainStartEvent: false
+    });
+    // Drop the startup token (a failing refresh leaves none), then make the
+    // next acquisition take 600 ms, so the gate spends 600 ms before its first
+    // evaluate request: 1.2 s in all, over the 1 s timeout.
+    core.token = () => json(503, { error: "temporarily_unavailable" });
+    await openbox.runtime.client.refreshWorkloadIdentity().catch(() => undefined);
+    core.token = (call) => delayed(600, mint(call), call.signal);
+    const tokensBefore = core.tokenCalls.length;
+
+    const error = await agent.invoke(humanTurn("hello")).catch((e: unknown) => e);
+
+    expect(core.tokenCalls.length).toBeGreaterThan(tokensBefore); // the gate re-acquired
+    expect(error).toBeInstanceOf(GovernanceBlockedError);
+    expect((error as Error).message).toContain("slow but in time");
+    expect(core.evaluateCalls.filter((c) => c.body.event_type === "SignalReceived")).toHaveLength(1);
+    expect(model.callCount).toBe(0);
+    expect(errors.mock.calls.flat().map(String).join("\n")).not.toContain("allowed without policy evaluation");
   });
 });
