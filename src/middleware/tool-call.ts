@@ -23,6 +23,7 @@ import type { ErrorInfo } from "@openbox-ai/openbox-sdk-ts";
 
 interface ToolRequestLike {
   toolCall: { name: string; args?: Record<string, unknown>; id?: string };
+  runtime?: { signal?: AbortSignal | undefined };
 }
 
 export async function handleWrapToolCall<TReq extends ToolRequestLike, TRes>(
@@ -50,6 +51,7 @@ export async function handleWrapToolCall<TReq extends ToolRequestLike, TRes>(
         activityType: toolName,
         activityInput: [toJsonSafe(toolArgs)]
       }),
+      request.runtime?.signal,
       // On a stop verdict, close the orphan started row (failed, same id).
       (error) => sendToolCompleted(ctx, turn, activityId, toolName, { error })
     );

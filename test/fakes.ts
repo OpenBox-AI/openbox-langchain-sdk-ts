@@ -334,10 +334,29 @@ export function makeScriptedCore(script: {
 export const isToolStart = (body: Record<string, unknown>, tool = "echo"): boolean =>
   body.event_type === "ActivityStarted" && body.activity_type === tool;
 
-/** A real governed agent over a scripted Core: one `echo` tool call, then a final answer. */
+/**
+ * A model that asks for the `echo` tool on every run, then answers once the
+ * tool result is back. Unlike a fixed script, a second `invoke()` on the same
+ * agent calls the tool again.
+ */
+export function toolEveryRunModel(): FakeChatModel {
+  let toolResultBack = false;
+  return new FakeChatModel({
+    onGenerate: (messages) => {
+      toolResultBack = messages.at(-1)?.getType() === "tool";
+    },
+    script: [() => (toolResultBack ? aiFinal("done") : aiToolCall("echo", { text: "hi" }))]
+  });
+}
+
+/**
+ * A real governed agent over a scripted Core: by default one `echo` tool call,
+ * then a final answer (pass `model` to script it differently).
+ */
 export async function buildScriptedAgent(
   core: ScriptedCore,
-  mwOptions: Partial<OpenBoxLangChainMiddlewareOptions> = {}
+  mwOptions: Partial<OpenBoxLangChainMiddlewareOptions> = {},
+  model: FakeChatModel = new FakeChatModel({ script: [aiToolCall("echo", { text: "hi" }), aiFinal("done")] })
 ): Promise<{ agent: ReturnType<typeof createAgent>; openbox: OpenBoxLangChainMiddlewareBundle; toolRuns: () => number }> {
   let runs = 0;
   const openbox = await createOpenBoxLangChainMiddleware({
@@ -350,7 +369,7 @@ export async function buildScriptedAgent(
     ...mwOptions
   });
   const agent = createAgent({
-    model: new FakeChatModel({ script: [aiToolCall("echo", { text: "hi" }), aiFinal("done")] }),
+    model,
     tools: [makeEchoTool(() => (runs += 1))],
     middleware: [openbox.middleware]
   });

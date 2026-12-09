@@ -1,7 +1,8 @@
 // REQUIRE_APPROVAL through the real runtime (client -> ApprovalPoller ->
 // CoreAdapter) over a scripted Core: the wait lasts as long as the approval
 // itself, a caller limit fails closed, approve runs the tool once, reject
-// throws — and the tool body never runs unless the approval was granted.
+// throws, a caller abort ends the wait — and the tool body never runs unless
+// the approval was granted to a caller that is still waiting.
 
 import {
   ApprovalExpiredError,
@@ -17,11 +18,13 @@ import {
   isToolStart,
   makeScriptedCore,
   middlewareCause,
+  toolEveryRunModel,
   type CoreAnswer
 } from "./fakes.js";
 
 const MINUTE = 60_000;
 const at = (ms: number): string => new Date(ms).toISOString();
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Core: the tool start needs approval (expiring at `expiresAt()`); everything else is allowed. */
 function approvalCore(expiresAt: () => string, approval: (poll: number) => CoreAnswer) {
@@ -120,6 +123,59 @@ describe("approval wait through the LangChain middleware", () => {
     expect((error as Error).message).toContain("still pending on the OpenBox platform");
     expect(core.approvalPolls).toBeGreaterThan(0);
     expect(toolRuns()).toBe(0);
+    await openbox.close();
+  });
+});
+
+describe("a caller abort ends the approval wait", () => {
+  /** Core: the tool start needs approval (2 h); polls stay pending until `approve()`. */
+  function approveLaterCore() {
+    let approved = false;
+    const expiry = at(Date.now() + 120 * MINUTE);
+    const core = approvalCore(
+      () => expiry,
+      () => (approved ? { body: { action: "allow" } } : pending(expiry))
+    );
+    return { core, approve: () => (approved = true) };
+  }
+
+  it("an abort during the wait stops polling; a later approval runs the tool 0 times", async () => {
+    const { core, approve } = approveLaterCore();
+    const { agent, openbox, toolRuns } = await buildScriptedAgent(core, { approvalPollIntervalMs: 5 });
+
+    const error = await agent
+      .invoke(humanTurn("hello"), { signal: AbortSignal.timeout(50) })
+      .catch((e: unknown) => e);
+    const pollsAtAbort = core.approvalPolls;
+    await sleep(100);
+    approve(); // a reviewer approves after the caller has gone
+    await sleep(50);
+
+    expect((error as Error).name).toBe("TimeoutError");
+    expect(pollsAtAbort).toBeGreaterThan(0);
+    expect(core.approvalPolls).toBe(pollsAtAbort);
+    expect(toolRuns()).toBe(0);
+    await openbox.close();
+  });
+
+  it("abort, then a retry that is approved: the tool runs exactly once", async () => {
+    const { core, approve } = approveLaterCore();
+    const { agent, openbox, toolRuns } = await buildScriptedAgent(
+      core,
+      { approvalPollIntervalMs: 5 },
+      toolEveryRunModel()
+    );
+
+    await agent.invoke(humanTurn("pay invoice 42"), { signal: AbortSignal.timeout(50) }).catch(() => undefined);
+    const retry = agent.invoke(humanTurn("pay invoice 42"));
+    await sleep(50);
+    approve(); // the reviewer approves every pending request, the abandoned one too
+    const result = await retry;
+    await sleep(50);
+
+    expect(result.messages.at(-1)?.content).toBe("done");
+    expect(core.evaluates.filter((b) => isToolStart(b))).toHaveLength(2);
+    expect(toolRuns()).toBe(1);
     await openbox.close();
   });
 });

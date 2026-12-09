@@ -36,7 +36,8 @@ function lastMessageContent(messages: unknown): unknown {
 /** before_agent: WorkflowStarted -> SignalReceived (enforce) -> pre-screen (enforce). */
 export async function handleBeforeAgent(
   ctx: MiddlewareContext,
-  state: unknown
+  state: unknown,
+  signal: AbortSignal | undefined
 ): Promise<{ obTurn: ObTurn }> {
   const messages = stateMessages(state);
   const { workflowId, runId } = mintTurnIdentity(ctx.options.taskQueue);
@@ -57,7 +58,8 @@ export async function handleBeforeAgent(
         ...identityFor(ctx, turn),
         signalName: "user_prompt",
         extra: { signal_args: [promptText] }
-      })
+      }),
+      signal
     );
   }
 
@@ -71,7 +73,8 @@ export async function handleBeforeAgent(
         activityId: preScreenId,
         activityType: "llm_call",
         activityInput: [{ prompt: promptText }]
-      })
+      }),
+      signal
     );
     // Store ONLY a serializable summary — not the live EvaluationResult.
     turn.preScreen = {
