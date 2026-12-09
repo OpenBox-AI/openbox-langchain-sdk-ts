@@ -1,7 +1,7 @@
 // Options for `createOpenBoxLangChainMiddleware` and their resolved form.
 
 import type { Logger } from "../lifecycle-telemetry.js";
-import type { AgentIdentityMethod } from "@openbox-ai/openbox-sdk-ts";
+import { OpenBoxConfigError, type AgentIdentityMethod } from "@openbox-ai/openbox-sdk-ts";
 import type { OnApiError } from "@openbox-ai/openbox-sdk-ts/config";
 import type { DatabaseDriverName } from "@openbox-ai/openbox-sdk-ts/instrumentation";
 import type { OpenBoxRuntime } from "@openbox-ai/openbox-sdk-ts/runtime";
@@ -146,4 +146,24 @@ export function resolveMiddlewareOptions(
     skipToolTypes: new Set(options.skipToolTypes ?? []),
     logger: options.logger
   };
+}
+
+/**
+ * Reject an approval wait option that is not a positive finite number of
+ * milliseconds (`approvalMaxWaitMs` may also be `null`). `NaN` (for example
+ * `Number(process.env.UNSET)`) or `Infinity` would silently disable the hard
+ * limit and the no-expiry fallback, and an interval of 0 would poll Core back
+ * to back for the approval's whole lifetime.
+ */
+export function validateApprovalWaitOptions(options: OpenBoxLangChainMiddlewareOptions): void {
+  const check = (name: string, value: unknown, allowNull: boolean): void => {
+    if (value === undefined || (allowNull && value === null)) return;
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) return;
+    throw new OpenBoxConfigError(
+      `${name} must be a positive finite number of milliseconds${allowNull ? " or null" : ""}, ` +
+        `got ${typeof value === "number" ? String(value) : typeof value}`
+    );
+  };
+  check("approvalMaxWaitMs", options.approvalMaxWaitMs, true);
+  check("approvalPollIntervalMs", options.approvalPollIntervalMs, false);
 }

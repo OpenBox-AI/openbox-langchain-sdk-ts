@@ -56,7 +56,9 @@ Two entry points. The root is import-light (`@langchain/core` only); the full
   wait until Core approves, rejects or expires the approval, with
   `DEFAULT_APPROVAL_MAX_WAIT_MS` only when Core reports no expiry; a number → a
   hard limit that fails closed with `ApprovalTimeoutError`; `null` → no client
-  limit and no fallback), `installInstrumentation` (default true),
+  limit and no fallback; both must be positive finite numbers, anything else
+  throws `OpenBoxConfigError` when the middleware is created),
+  `installInstrumentation` (default true),
   `instrumentationStrict`, `databases`, `runtime`
   (inject a pre-built one), `logger`, `fetchImpl` (injectable fetch for tests).
   - **Agent identity (v1/v2/v3)**: `identityMethod` (the base SDK's
