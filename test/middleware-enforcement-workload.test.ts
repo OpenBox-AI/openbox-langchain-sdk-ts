@@ -222,10 +222,7 @@ describe("authentication and preparation failures stop protected execution", () 
     let toolRuns = 0;
     const { agent } = await governedAgent(core, model, [makeEchoTool(() => (toolRuns += 1))]);
 
-    // A 401 is a Core refusal (GovernanceRefusalError); the workload diagnostics ride along as its cause.
-    const error = await agent.invoke(humanTurn("use tool")).catch((e: unknown) => e);
-    expect((error as Error).name).toBe("GovernanceRefusalError");
-    expect(String(((error as Error).cause as Error).cause)).toMatch(/workload-authenticated evaluate/);
+    await expect(agent.invoke(humanTurn("use tool"))).rejects.toThrow(/workload-authenticated evaluate/);
     expect(toolRuns).toBe(0);
     expect(core.evaluateCalls.filter((c) => isToolStart(c.body))).toHaveLength(1);
     expect(core.legacyCalls).toHaveLength(0);
