@@ -1,13 +1,13 @@
 # Release status
 
 **Versioned 3.0.1.** This package and its example now require base SDK
-`^2.2.0` (provisional: the base release that contains OpenBox-AI/openbox-sdk-ts#9,
+`^2.2.0` (2.2.0 is the base release that contains OpenBox-AI/openbox-sdk-ts#9,
 not yet published). Until it is published `npm ci` fails (no published version
 satisfies `^2.2.0`), so CI fails; the lockfiles still record 2.1.0. Regenerate
 both lockfiles with `npm install` once the base release is out. Publishing this adapter still
 requires explicit approval.
 
-## Pending: base SDK floor `^2.2.0` (provisional)
+## Pending: base SDK floor `^2.2.0`
 
 The approval wait and the gates need the base SDK release after 2.1.0:
 
