@@ -100,5 +100,8 @@
     "typescript-eslint": "^8.42.0",
     "vitest": "^3.2.4",
     "zod": "^4.4.3"
+  },
+  "overrides": {
+    "tinypool": "^2.1.2"
   }
 }
