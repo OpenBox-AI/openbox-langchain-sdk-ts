@@ -108,12 +108,14 @@ describe("approval wait options are validated at construction", () => {
 
   it("accepts approvalMaxWaitMs null and positive finite values", async () => {
     for (const ok of [{ approvalMaxWaitMs: null }, { approvalMaxWaitMs: 1 }, { approvalPollIntervalMs: 250 }]) {
-      const openbox = await createOpenBoxLangChainMiddleware({
-        runtime: makeFakeCoreRuntime().runtime,
+      const { runtime } = makeFakeCoreRuntime();
+      const create = createOpenBoxLangChainMiddleware({
+        runtime,
         installInstrumentation: false,
         ...ok
       });
-      cleanups.push(openbox);
+      await expect(create).resolves.toMatchObject({ runtime });
+      cleanups.push(await create);
     }
   });
 });
