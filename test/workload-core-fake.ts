@@ -33,6 +33,28 @@ export function workloadBootstrapDocument(
   };
 }
 
+/**
+ * `response` after `ms`, or a TimeoutError if `signal` aborts first, the way a
+ * real fetch fails when the client's timeout fires.
+ */
+export function delayed(
+  ms: number,
+  response: Response | Promise<Response>,
+  signal: AbortSignal | null
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(response), ms);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        reject(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+      },
+      { once: true }
+    );
+  });
+}
+
 export function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -46,6 +68,8 @@ export interface WorkloadCall {
   readonly headers: Record<string, string>;
   readonly body: Record<string, unknown>;
   readonly rawBody: string;
+  /** The request's abort signal (the client's timeout), for delayed answers. */
+  readonly signal: AbortSignal | null;
 }
 
 type Responder = (call: WorkloadCall) => Response | Promise<Response>;
@@ -92,7 +116,14 @@ export class WorkloadCoreFake {
     } catch {
       body = {};
     }
-    const call: WorkloadCall = { url, path: new URL(url).pathname, headers, body, rawBody };
+    const call: WorkloadCall = {
+      url,
+      path: new URL(url).pathname,
+      headers,
+      body,
+      rawBody,
+      signal: init?.signal ?? null
+    };
     this.calls.push(call);
     if (url.startsWith(WORKLOAD_TOKEN_ENDPOINT)) return Promise.resolve(this.token(call));
     switch (call.path) {

@@ -1,8 +1,26 @@
 # Release status
 
-**Versioned 3.0.1.** Base SDK 2.1.0 is published on npm, and this package and its
-example now require `^2.1.0`. Local checks against that published base pass;
-publishing this adapter still requires explicit approval.
+**Versioned 3.1.0.** This package and its example now require base SDK
+`^2.2.0` (2.2.0 is the base release that contains OpenBox-AI/openbox-sdk-ts#9,
+not yet published). Until it is published `npm ci` fails (no published version
+satisfies `^2.2.0`), so CI fails; the lockfiles still record 2.1.0. Regenerate
+both lockfiles with `npm install` once the base release is out. Publishing this adapter still
+requires explicit approval.
+
+## Pending: base SDK floor `^2.2.0`
+
+The approval wait and the gates need the base SDK release after 2.1.0:
+
+- `ApprovalPoller`'s `fallbackMaxWaitMs`: the 60 min limit applied only when
+  Core reports no `approval_expiration_time`. 2.1.0 ignores the option, so such
+  a wait would never end. The poller options are named explicitly in
+  `runtime-builder.ts`, so an older base fails to compile instead of silently
+  dropping the fallback.
+- `evaluateLifecycle(event, { signal })`: a caller abort ends the approval wait.
+- The client's refusal, outage-retry and error-level fail-open behaviour the
+  middleware tests assert.
+
+Against published 2.1.0 the source does not compile, and the tests above fail.
 
 ## Resolved: base SDK now a published npm semver
 
@@ -35,7 +53,23 @@ adapter-facing API this package targets (`./config`, `./runtime`,
   (identity test).
 - ESM-only, Node `>=24.10.0`, exports for `.` and `./middleware`.
 
-## Version: 3.0.1
+## Version: 3.1.0
+
+3.0.1 is already published on npm, so this release is 3.1.0. It is a minor
+release, not a patch, because behaviour changes:
+
+- an approval wait lasts until the approval's own expiry (60 min only when Core
+  reports none), and aborting `invoke()` ends it;
+- `approvalMaxWaitMs` and `approvalPollIntervalMs` are validated at
+  construction: `0`, a negative number or `NaN` now throws `OpenBoxConfigError`
+  where 3.0.1 accepted it;
+- a Core refusal, a malformed 2xx and a credential failure block under every
+  `onApiError` policy (from base SDK 2.2.0).
+
+The package version and outbound SDK identity are both **3.1.0**. Publishing is
+gated on explicit approval and on base SDK 2.2.0 being published first.
+
+## Version: 3.0.1 (published)
 
 `@openbox-ai/openbox-langchain-governance@3.0.0` is published on npm. This patch
 raises the base SDK dependency to `^2.1.0` so installations include the fix
@@ -54,9 +88,9 @@ answers `/auth/validate` (the base `FakeCore` does) or inject a `runtime` whose
 client does. One consequence: the middleware cannot be created while Core is
 unreachable, whatever `onApiError` says.
 
-## Resolved: IAM v3 and approval-wait dependency floor
+## Resolved: IAM v3 and approval-wait dependency floor (superseded by `^2.2.0`)
 
-The `^2.1.0` dependency floor supplies the published IAM v3 APIs:
+The `^2.1.0` dependency floor supplied the published IAM v3 APIs:
 `OpenBoxClient.fromConfig`, `workloadPrivateKey`, `OpenBoxWorkloadAuthError`, and
 the `AgentIdentityMethod` root type. Both lockfiles resolve base 2.1.0 from npm.
 Base 2.1.0 also keeps the approval polling timer referenced so pending approvals

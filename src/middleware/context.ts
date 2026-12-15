@@ -70,15 +70,21 @@ export async function closeWorkflow(
  * Evaluate + enforce a start-stage gate. On a block (or rejected approval) the
  * runtime throws; this closes the workflow (and any orphan start row) first,
  * then rethrows so the wrapped call never runs.
+ *
+ * `signal` is the caller's run signal (LangChain's `runtime.signal`). It
+ * cancels an approval wait when the caller aborts `invoke()`, so the wait
+ * fails safe instead of outliving the caller and running the call after an
+ * approval nobody is waiting for.
  */
 export async function enforceGate(
   ctx: MiddlewareContext,
   turn: ObTurn,
   envelope: EventEnvelope,
+  signal: AbortSignal | undefined,
   orphanClose?: (error: ErrorInfo) => Promise<void>
 ): Promise<EvaluationResult> {
   try {
-    return await ctx.runtime.evaluateLifecycle(envelope);
+    return await ctx.runtime.evaluateLifecycle(envelope, signal ? { signal } : {});
   } catch (error) {
     // Convert the caught error ONCE — name/stack survive to the wire (e.g.
     // `type: "ApprovalRejectedError"`), and the original error still rethrows.

@@ -13,6 +13,7 @@ import {
 } from "@langchain/core/language_models/chat_models";
 import type { ChatResult } from "@langchain/core/outputs";
 import {
+  APPROVAL_PATH,
   AUTH_VALIDATE_PATH,
   EVALUATE_PATH,
   OpenBoxClient
@@ -266,4 +267,119 @@ export async function buildGovernedAgent(config: {
 /** A single-human-turn agent input. */
 export function humanTurn(text: string): { messages: HumanMessage[] } {
   return { messages: [new HumanMessage(text)] };
+}
+
+// ── Scripted Core over HTTP (real runtime, real CoreAdapter + ApprovalPoller) ─
+
+/**
+ * A scripted Core answer: a JSON body (200 unless `status`), sent after
+ * `delayMs` if set, or a fetch that never settles (`hang`). A delayed or hung
+ * answer rejects with a TimeoutError when the request's signal aborts.
+ */
+export type CoreAnswer = { status?: number; body?: unknown; hang?: true; delayMs?: number };
+
+export interface ScriptedCore {
+  fetchImpl: typeof fetch;
+  /** Every evaluate body, in order. */
+  evaluates: Record<string, unknown>[];
+  approvalPolls: number;
+}
+
+/**
+ * A fetch-level Core stub for `createOpenBoxLangChainMiddleware({ fetchImpl })`,
+ * so the real client, adapter and approval poller run. `evaluate` decides each
+ * evaluate answer from its body; `approval` answers the n-th approval poll.
+ */
+export function makeScriptedCore(script: {
+  evaluate: (body: Record<string, unknown>) => CoreAnswer;
+  approval?: (poll: number) => CoreAnswer;
+}): ScriptedCore {
+  const core: ScriptedCore = { fetchImpl: undefined as unknown as typeof fetch, evaluates: [], approvalPolls: 0 };
+  const respond = (answer: CoreAnswer, signal: AbortSignal | null | undefined): Promise<Response> => {
+    const response = (): Response =>
+      new Response(JSON.stringify(answer.body ?? {}), {
+        status: answer.status ?? 200,
+        headers: { "content-type": "application/json" }
+      });
+    if (!answer.hang && answer.delayMs === undefined) return Promise.resolve(response());
+    return new Promise<Response>((resolve, reject) => {
+      const timer = answer.hang ? undefined : setTimeout(() => resolve(response()), answer.delayMs);
+      const timedOut = () => {
+        clearTimeout(timer);
+        reject(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+      };
+      signal?.addEventListener("abort", timedOut, { once: true });
+    });
+  };
+  core.fetchImpl = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes(AUTH_VALIDATE_PATH)) return respond({ body: { valid: true } }, init?.signal);
+    if (url.includes(APPROVAL_PATH)) {
+      core.approvalPolls += 1;
+      return respond(script.approval?.(core.approvalPolls) ?? { status: 404 }, init?.signal);
+    }
+    if (url.includes(EVALUATE_PATH)) {
+      const raw = init?.body;
+      const text = raw instanceof Uint8Array ? Buffer.from(raw).toString("utf-8") : typeof raw === "string" ? raw : "";
+      const body = (text ? JSON.parse(text) : {}) as Record<string, unknown>;
+      core.evaluates.push(body);
+      return respond(script.evaluate(body), init?.signal);
+    }
+    return respond({ status: 404 }, init?.signal);
+  };
+  return core;
+}
+
+/** A tool-start evaluate for `tool` (the gate before the tool body runs). */
+export const isToolStart = (body: Record<string, unknown>, tool = "echo"): boolean =>
+  body.event_type === "ActivityStarted" && body.activity_type === tool;
+
+/**
+ * A model that asks for the `echo` tool on every run, then answers once the
+ * tool result is back. Unlike a fixed script, a second `invoke()` on the same
+ * agent calls the tool again.
+ */
+export function toolEveryRunModel(): FakeChatModel {
+  let toolResultBack = false;
+  return new FakeChatModel({
+    onGenerate: (messages) => {
+      toolResultBack = messages.at(-1)?.getType() === "tool";
+    },
+    script: [() => (toolResultBack ? aiFinal("done") : aiToolCall("echo", { text: "hi" }))]
+  });
+}
+
+/**
+ * A real governed agent over a scripted Core: by default one `echo` tool call,
+ * then a final answer (pass `model` to script it differently).
+ */
+export async function buildScriptedAgent(
+  core: ScriptedCore,
+  mwOptions: Partial<OpenBoxLangChainMiddlewareOptions> = {},
+  model: FakeChatModel = new FakeChatModel({ script: [aiToolCall("echo", { text: "hi" }), aiFinal("done")] })
+): Promise<{ agent: ReturnType<typeof createAgent>; openbox: OpenBoxLangChainMiddlewareBundle; toolRuns: () => number }> {
+  let runs = 0;
+  const openbox = await createOpenBoxLangChainMiddleware({
+    apiUrl: "https://core.test",
+    apiKey: "obx_test_key",
+    fetchImpl: core.fetchImpl,
+    installInstrumentation: false,
+    agentName: "test-agent",
+    approvalPollIntervalMs: 1,
+    ...mwOptions
+  });
+  const agent = createAgent({
+    model,
+    tools: [makeEchoTool(() => (runs += 1))],
+    middleware: [openbox.middleware]
+  });
+  return { agent, openbox, toolRuns: () => runs };
+}
+
+/**
+ * LangChain's `createAgent` wraps a middleware error in a `MiddlewareError`
+ * (same `name` and `message`, the original as `cause`). Return the original.
+ */
+export function middlewareCause(error: unknown): unknown {
+  return error instanceof Error && error.constructor.name === "MiddlewareError" ? error.cause : error;
 }

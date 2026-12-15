@@ -94,6 +94,98 @@ secrets) lives in [`examples/content-builder-agent`](examples/content-builder-ag
 npm run build && npm run example:smoke
 ```
 
+## Approvals and the errors they throw
+
+When Core answers `REQUIRE_APPROVAL`, the guarded model or tool call waits for a
+reviewer on the OpenBox platform. It runs only if a reviewer approves while this
+process is still waiting. The wait lasts as long as the approval itself (the
+rule's approval timeout, which Core reports as `approval_expiration_time`)
+unless you set `approvalMaxWaitMs`. Core's approval timeout has no upper bound and
+a poll may move it later, so without `approvalMaxWaitMs` there is no absolute
+ceiling on the wait.
+
+| Outcome | What happens |
+| --- | --- |
+| Approved | The call runs once. |
+| Rejected | `ApprovalRejectedError`. The call never ran. |
+| Expired (nobody decided in time) | `ApprovalExpiredError`. The call never ran. |
+| You abort `invoke()` (its `signal`) | The wait stops and `invoke()` rejects with your signal's abort error. The call never runs, even if a reviewer approves later. |
+| A client-side limit ran out (below) | `ApprovalTimeoutError`. The call never ran; the approval may still be pending on the platform. |
+
+`ApprovalTimeoutError` has three causes:
+
+- Your `approvalMaxWaitMs` ran out.
+- Core reported no expiry and `DEFAULT_APPROVAL_MAX_WAIT_MS` (60 min) passed.
+  `approvalMaxWaitMs: null` removes this limit too.
+- Core could not be read for 60 polls in a row (about 5 min at the default 5 s
+  interval).
+
+These errors come from `@openbox-ai/openbox-sdk-ts`. They extend `OpenBoxError`,
+**not** `GovernanceHaltError`: `GovernanceHaltError` means a HALT verdict only.
+
+### Catching them
+
+The middleware rethrows the SDK error unchanged. What `invoke()` throws depends
+on the gate:
+
+- **Model and tool gates:** LangChain's `createAgent` wraps the error in a
+  `MiddlewareError` that keeps the same `name` and `message` and puts the
+  original on `cause`. Each other middleware whose `wrapModelCall` or
+  `wrapToolCall` wraps ours adds one more layer.
+- **The `beforeAgent` gates** (the user's prompt, and the pre-screen of the
+  first model call): not wrapped. `invoke()` throws the SDK error itself.
+
+So walk the whole `cause` chain and match on `name`:
+
+```ts
+const APPROVAL_ERRORS = new Set(["ApprovalRejectedError", "ApprovalExpiredError", "ApprovalTimeoutError"]);
+
+/** The OpenBox approval error behind `error`, however many layers wrap it, or null. */
+function approvalError(error: unknown): Error | null {
+  for (let e: unknown = error; e instanceof Error; e = e.cause) {
+    if (APPROVAL_ERRORS.has(e.name)) return e;
+  }
+  return null;
+}
+
+try {
+  await agent.invoke({ messages: [/* ... */] });
+} catch (error) {
+  switch (approvalError(error)?.name) {
+    case "ApprovalRejectedError":
+      // A reviewer rejected the request; the call did not run.
+      break;
+    case "ApprovalExpiredError":
+      // The approval expired before anyone decided; the call did not run.
+      break;
+    case "ApprovalTimeoutError":
+      // This process stopped waiting; the approval may still be pending on the platform.
+      break;
+    default:
+      // A BLOCK or HALT verdict (GovernanceBlockedError, GovernanceHaltError), an abort, or anything else.
+      throw error;
+  }
+}
+```
+
+Match on `name`, not `instanceof`. The name survives every wrapping layer, and it
+still matches when your app resolves a different copy of
+`@openbox-ai/openbox-sdk-ts` than this package does. If you minify your server
+bundle, keep class names (for example esbuild's `keepNames`).
+
+### Retry middleware
+
+List `openBox.middleware` before any retry middleware (for example
+`toolRetryMiddleware`) in `middleware: [...]`. The first entry wraps the ones
+after it, so the retry runs inside the gate. OpenBox's decision is never retried,
+and a retry re-runs only the call itself under the approval already granted.
+
+Listed after a retry middleware, the decision is retried instead:
+
+- A rejected approval is submitted to reviewers again, once per retry.
+- With the default `onFailure: "continue"`, the error becomes a tool message, so
+  `invoke()` does not throw at all.
+
 ## Configuration
 
 Environment prefix `OPENBOX_LANGCHAIN_*` layered over global `OPENBOX_*`. See the

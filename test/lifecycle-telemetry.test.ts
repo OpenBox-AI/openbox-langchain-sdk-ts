@@ -61,7 +61,10 @@ describe("evaluateLifecycleTelemetryOnly", () => {
   });
 
   it("returns the fail-open fallback result on a network error (default fail_open)", async () => {
-    const { runtime } = makeFakeCoreRuntime((c) => c.queueEvaluate({ networkError: "down" }));
+    // The outage outlasts the client's bounded retries (3 attempts).
+    const { runtime } = makeFakeCoreRuntime((c) =>
+      c.queueEvaluate(...[1, 2, 3].map(() => ({ networkError: "down" })))
+    );
     const result = await evaluateLifecycleTelemetryOnly(runtime, event());
     // Under fail_open the client returns a fallback ALLOW rather than throwing.
     expect(result?.verdict).toBe("allow");

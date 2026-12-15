@@ -28,6 +28,7 @@ const LLM_ACTIVITY_TYPE = "llm_call";
 
 interface ModelRequestLike {
   messages: unknown[];
+  runtime?: { signal?: AbortSignal | undefined };
 }
 
 /** Splice the redacted user message into a NEW request; unchanged if nothing to redact. */
@@ -73,7 +74,8 @@ export async function handleWrapModelCall<TReq extends ModelRequestLike, TRes>(
         activityId,
         activityType: LLM_ACTIVITY_TYPE,
         activityInput: [{ prompt: promptText }]
-      })
+      }),
+      request.runtime?.signal
     );
     redactedInput = result.guardrails?.redactedInput ?? null;
   }

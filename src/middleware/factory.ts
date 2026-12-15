@@ -21,6 +21,7 @@ import { handleAfterAgent, handleBeforeAgent } from "./hook-handlers.js";
 import { handleWrapModelCall } from "./model-call.js";
 import {
   resolveMiddlewareOptions,
+  validateApprovalWaitOptions,
   type OpenBoxLangChainMiddlewareOptions
 } from "./options.js";
 import { buildMiddlewareRuntime } from "./runtime-builder.js";
@@ -48,6 +49,8 @@ function readTurn(state: unknown): ObTurn | undefined {
 export async function createOpenBoxLangChainMiddleware(
   options: OpenBoxLangChainMiddlewareOptions
 ): Promise<OpenBoxLangChainMiddlewareBundle> {
+  // Before any runtime or request: a malformed wait option is a config error.
+  validateApprovalWaitOptions(options);
   const runtime = options.runtime ?? buildMiddlewareRuntime(options);
 
   // Fast-fail on a bad API key, signing key, or workload identity before
@@ -65,7 +68,9 @@ export async function createOpenBoxLangChainMiddleware(
   const middleware = createMiddleware({
     name: "openbox-governance",
     stateSchema: openBoxStateSchema,
-    beforeAgent: (state: unknown) => handleBeforeAgent(ctx, state),
+    // The caller's run signal reaches every gate, so aborting `invoke()` also
+    // cancels an approval wait (fails safe: the call does not run).
+    beforeAgent: (state: unknown, runtime) => handleBeforeAgent(ctx, state, runtime.signal),
     afterAgent: async (state: unknown) => {
       await handleAfterAgent(ctx, state, readTurn(state));
     },

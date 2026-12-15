@@ -1,17 +1,17 @@
 // Options for `createOpenBoxLangChainMiddleware` and their resolved form.
 
 import type { Logger } from "../lifecycle-telemetry.js";
-import type { AgentIdentityMethod } from "@openbox-ai/openbox-sdk-ts";
+import { OpenBoxConfigError, type AgentIdentityMethod } from "@openbox-ai/openbox-sdk-ts";
 import type { OnApiError } from "@openbox-ai/openbox-sdk-ts/config";
 import type { DatabaseDriverName } from "@openbox-ai/openbox-sdk-ts/instrumentation";
 import type { OpenBoxRuntime } from "@openbox-ai/openbox-sdk-ts/runtime";
 
 /**
- * Finite client-side approval wait used when neither the option nor
- * `config.hitl.maxWaitMs` sets one. Comfortably above the typical server-side
- * approval expiry (~30 min) so a server halt normally wins, but bounded so a
- * never-approved request cannot hang `invoke()` forever. Pass `null` explicitly
- * (option or config) to opt back into indefinite polling.
+ * Fallback client-side approval wait, used only when `approvalMaxWaitMs` is
+ * unset AND Core reported no `approval_expiration_time`. Normally the wait
+ * lasts exactly as long as the approval itself (Core's expiry, from the rule's
+ * approval timeout, which has no maximum), so a long-lived approval is never
+ * cut short. Pass `approvalMaxWaitMs: null` to drop this fallback too.
  */
 export const DEFAULT_APPROVAL_MAX_WAIT_MS = 60 * 60 * 1000;
 
@@ -83,9 +83,20 @@ export interface OpenBoxLangChainMiddlewareOptions {
   // does not enrich tool input, so there is no tool-type map option here.
   skipToolTypes?: Iterable<string>;
 
-  // ── HITL approval polling (default from config.hitl unless set) ──
+  // ── HITL approval polling (interval defaults to the base config's 5 s) ──
+  /** Milliseconds between approval polls; a positive finite number. */
   approvalPollIntervalMs?: number;
-  /** `undefined` → finite default; explicit `null` → poll indefinitely. */
+  /**
+   * Client-side approval wait limit. `undefined` → wait until Core approves,
+   * rejects or expires the approval (falling back to
+   * `DEFAULT_APPROVAL_MAX_WAIT_MS` only when Core reports no expiry); a positive
+   * finite number → give up after that long, fail closed with
+   * `ApprovalTimeoutError` (the approval stays pending on the platform); `null`
+   * → no client limit at all. Core's approval timeout has no upper bound, so
+   * only a number here puts an absolute ceiling on the wait. Any other value
+   * throws `OpenBoxConfigError` when the middleware is created. Aborting
+   * `invoke()` also ends the wait (the call does not run).
+   */
   approvalMaxWaitMs?: number | null;
 
   // ── instrumentation ──
@@ -138,4 +149,24 @@ export function resolveMiddlewareOptions(
     skipToolTypes: new Set(options.skipToolTypes ?? []),
     logger: options.logger
   };
+}
+
+/**
+ * Reject an approval wait option that is not a positive finite number of
+ * milliseconds (`approvalMaxWaitMs` may also be `null`). `NaN` (for example
+ * `Number(process.env.UNSET)`) or `Infinity` would silently disable the hard
+ * limit and the no-expiry fallback, and an interval of 0 would poll Core back
+ * to back for the approval's whole lifetime.
+ */
+export function validateApprovalWaitOptions(options: OpenBoxLangChainMiddlewareOptions): void {
+  const check = (name: string, value: unknown, allowNull: boolean): void => {
+    if (value === undefined || (allowNull && value === null)) return;
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) return;
+    throw new OpenBoxConfigError(
+      `${name} must be a positive finite number of milliseconds${allowNull ? " or null" : ""}, ` +
+        `got ${typeof value === "number" ? String(value) : typeof value}`
+    );
+  };
+  check("approvalMaxWaitMs", options.approvalMaxWaitMs, true);
+  check("approvalPollIntervalMs", options.approvalPollIntervalMs, false);
 }
